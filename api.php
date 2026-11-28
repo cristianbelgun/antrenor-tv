@@ -304,6 +304,7 @@ if (isset($body['action'])) {
         fail(400, 'bad_id');
     }
     $lock = lockData($dataDir);
+    $migrated = is_file($usersFile); // re-check under the lock: another request may have migrated meanwhile
     $list = readJsonFile($usersFile, ['users' => []]);
     $users = $list['users'];
     $at = findUser($users, $id);
@@ -331,7 +332,8 @@ if (isset($body['action'])) {
             fail(400, 'too_many');
         }
         $h = emptyHistory();
-        if (!empty($body['adoptLegacy']) && !$migrated && is_file($legacyFile)) {
+        $adopted = !empty($body['adoptLegacy']) && !$migrated && is_file($legacyFile);
+        if ($adopted) {
             $h = readHistory($legacyFile);
         }
         $h['gen'] = 1;
@@ -339,11 +341,11 @@ if (isset($body['action'])) {
         $new = ['id' => $id, 'name' => $name, 'createdAt' => gmdate('Y-m-d\TH:i:s\Z')];
         $users[] = $new;
         writeJsonFile($usersFile, ['users' => $users], true);
-        if (!empty($body['adoptLegacy']) && is_file($legacyFile)) {
+        if ($adopted) {
             backup($backupDir, $id, readHistory($legacyFile), 'legacy');
             @unlink($legacyFile);
         }
-        respond(200, ['ok' => true, 'user' => $new]);
+        respond(200, ['ok' => true, 'user' => $new, 'adopted' => $adopted]);
     }
 
     if ($at < 0) {
@@ -377,6 +379,7 @@ foreach ($body['ops'] as $op) {
 }
 
 $lock = lockData($dataDir);
+$migrated = is_file($usersFile); // re-check under the lock (a migration may have finished while we waited)
 if (!$migrated) {
     // Before migration: the single shared history, exactly as before.
     if (isset($body['user'])) {

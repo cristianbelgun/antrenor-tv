@@ -44,9 +44,11 @@ function fakeApi(page, state) {
           if (state.users.some(x => x.name.toLowerCase() === String(u.name).trim().toLowerCase())) return json(route, 400, { ok: false, error: 'name_taken' });
           const nu = { id: u.id, name: u.name.trim(), createdAt: new Date().toISOString() };
           state.users.push(nu);
-          state.files[u.id] = body.adoptLegacy && state.legacyHistory ? Object.assign({ gen: 1 }, state.legacyHistory) : { workouts: [], sets: [], state: null, gen: 1 };
+          const adopted = !!(body.adoptLegacy && state.legacyHistory && !state.adoptRace);
+          state.files[u.id] = adopted ? Object.assign({ gen: 1 }, state.legacyHistory) : { workouts: [], sets: [], state: null, gen: 1 };
           state.legacy = false;
-          return json(route, 200, { ok: true, user: nu });
+          if (state.dropAddResponse) { state.dropAddResponse = false; return route.abort(); }
+          return json(route, 200, { ok: true, user: nu, adopted });
         }
         if (body.action === 'renameUser') { state.users.find(x => x.id === u.id).name = u.name; return json(route, 200, { ok: true }); }
         if (body.action === 'resetUser') { const g = file(u.id).gen + 1; state.files[u.id] = { workouts: [], sets: [], state: null, gen: g }; return json(route, 200, { ok: true, gen: g }); }
@@ -416,6 +418,65 @@ async function firstStartMigrates(browser, base) {
   await page.close();
 }
 
+async function adoptRaceDropsOldData(browser, base) {
+  // The list said "legacy", but another device migrated first: our old local data must not go to the new user.
+  const api = { legacy: true, legacyHistory: { workouts: [], sets: [], state: null }, adoptRace: true };
+  const page = await tvPage(browser, base, api, () => {
+    window.AT = window.AT || {}; window.AT.config = { secret: 'k' };
+    if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1');
+      localStorage.setItem('at.history', JSON.stringify({ workouts: [], sets: [{ id: 'ghost', workoutId: 'g', exerciseId: 'rdl', setIndex: 1, value: 9, at: 'x' }], state: null }));
+      localStorage.setItem('at.outbox', JSON.stringify([{ kind: 'set', data: { id: 'ghost', workoutId: 'g', exerciseId: 'rdl', setIndex: 1, value: 9, at: 'x' } }])); }
+  });
+  await page.waitForSelector('#app[data-screen="name"]');
+  await page.fill('#name', 'Ana');
+  await tap(page, '[data-act="SUBMIT"]');
+  await page.waitForSelector('#app[data-screen="home"]');
+  await page.clock.runFor(2000);
+  const keys = await page.evaluate(() => Object.keys(localStorage));
+  assert.ok(!keys.includes('at.history') && !keys.includes('at.outbox'));
+  assert.ok(!api.sets.some(x => x.id === 'ghost'), 'old data never posted');
+  const hist = await page.evaluate(() => Object.keys(localStorage).filter(k => /\.history$/.test(k)).map(k => localStorage.getItem(k)).join(''));
+  assert.ok(hist.indexOf('ghost') < 0);
+  await page.close();
+}
+
+async function adoptResponseLost(browser, base) {
+  // The server migrates, but its answer never reaches the TV: on retry the TV finds itself in the list and finishes.
+  const api = { legacy: true, dropAddResponse: true, legacyHistory: { workouts: [], sets: [], state: null } };
+  const page = await tvPage(browser, base, api, () => {
+    window.AT = window.AT || {}; window.AT.config = { secret: 'k' };
+    if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1');
+      localStorage.setItem('at.history', JSON.stringify({ workouts: [], sets: [{ id: 'mine', workoutId: 'w', exerciseId: 'rdl', setIndex: 1, value: 11, at: 'x' }], state: null }));
+      localStorage.setItem('at.outbox', JSON.stringify([{ kind: 'set', data: { id: 'mine', workoutId: 'w', exerciseId: 'rdl', setIndex: 1, value: 11, at: 'x' } }])); }
+  });
+  await page.waitForSelector('#app[data-screen="name"]');
+  await page.fill('#name', 'Cristian');
+  await tap(page, '[data-act="SUBMIT"]');
+  await page.waitForSelector('#app[data-screen="home"]', { timeout: 15000 });
+  assert.match(await text(page), /Cristian · schimbă/);
+  await page.clock.runFor(2000);
+  await page.waitForFunction(() => !localStorage.getItem('at.outbox'));
+  assert.ok(api.sets.some(x => x.id === 'mine'), 'unsent set reached the server under the new user');
+  await page.close();
+}
+
+async function resetWithQueueThenReload(browser, base) {
+  // Sets queued while offline, reset done from another device, then this TV reloads: nothing comes back.
+  const api = { files: { 'u-me': { workouts: [], sets: [], state: null, gen: 2 } } };
+  const page = await tvPage(browser, base, api, () => {
+    window.AT = window.AT || {}; window.AT.config = { secret: 'k' };
+    localStorage.setItem('at.u.u-me.gen', '1');
+    localStorage.setItem('at.u.u-me.history', JSON.stringify({ workouts: [{ id: 'w0', type: 'A', startedAt: '2026-11-27T18:00:00.000Z', finishedAt: '2026-11-27T18:40:00.000Z' }], sets: [{ id: 'old', workoutId: 'w0', exerciseId: 'rdl', setIndex: 1, value: 12, at: 'x' }], state: null }));
+    localStorage.setItem('at.u.u-me.outbox', JSON.stringify([{ kind: 'set', data: { id: 'old', workoutId: 'w0', exerciseId: 'rdl', setIndex: 1, value: 12, at: 'x' } }]));
+  });
+  await page.waitForSelector('#app[data-screen="home"]');
+  await page.clock.runFor(2000);
+  assert.match(await text(page), /Antrenamentul A/);
+  assert.strictEqual(api.sets.length, 0, 'nothing re-posted');
+  assert.strictEqual(api.files['u-me'].sets.length, 0);
+  await page.close();
+}
+
 async function pickerTwoUsers(browser, base) {
   const api = { users: [{ id: 'u-c', name: 'Cristian', createdAt: '2026-11-01T00:00:00Z' }, { id: 'u-m', name: 'Maria', createdAt: '2026-11-02T00:00:00Z' }],
     files: { 'u-c': { workouts: [{ id: 'w1', type: 'A', startedAt: new Date(2026, 10, 25, 18).toISOString(), finishedAt: new Date(2026, 10, 25, 18, 40).toISOString() }],
@@ -506,7 +567,7 @@ async function addUserCursor(browser, base) {
   const base = 'http://127.0.0.1:' + srv.address().port;
   const browser = await chromium.launch();
   let failed = false;
-  for (const [name, fn] of [['workout A end to end', workoutA], ['offline banner', offlineBanner], ['first start offline asks to retry', firstStartOffline], ['phone history page', historyPage], ['phone history before migration', historyPageLegacy], ['outbox flushed on load', outboxOnLoad], ['held OK saves one set', heldOk], ['home rolls over at midnight', midnight], ['sound: music, tempo, volume, cues', soundScenario], ['cursor only (LG browser)', cursorOnly], ['first start migrates', firstStartMigrates], ['picker with two users', pickerTwoUsers], ['reset needs confirmation and clears', resetFlow], ['reset offline changes nothing', resetOffline], ['add user cursor only', addUserCursor]]) {
+  for (const [name, fn] of [['workout A end to end', workoutA], ['offline banner', offlineBanner], ['first start offline asks to retry', firstStartOffline], ['phone history page', historyPage], ['phone history before migration', historyPageLegacy], ['outbox flushed on load', outboxOnLoad], ['held OK saves one set', heldOk], ['home rolls over at midnight', midnight], ['sound: music, tempo, volume, cues', soundScenario], ['cursor only (LG browser)', cursorOnly], ['first start migrates', firstStartMigrates], ['picker with two users', pickerTwoUsers], ['reset needs confirmation and clears', resetFlow], ['reset offline changes nothing', resetOffline], ['add user cursor only', addUserCursor], ['adopt race drops old data', adoptRaceDropsOldData], ['adopt response lost is recovered', adoptResponseLost], ['reset elsewhere, queue, reload', resetWithQueueThenReload]]) {
     try { await fn(browser, base); console.log('ok -', name); }
     catch (e) { failed = true; console.log('not ok -', name, '\n', e && e.stack || e); }
   }

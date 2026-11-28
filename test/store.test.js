@@ -198,3 +198,19 @@ test('usersApi: offline and server errors', async () => {
   assert.deepStrictEqual(await good.list(), { ok: true, users: [], legacy: true });
   assert.strictEqual(sent[sent.length - 1], 'api.php?action=users&secret=k');
 });
+
+test('load after a reset elsewhere (server gen changed) drops old local data and queue', async () => {
+  const storage = memStorage();
+  storage.setItem('at.u.u-1.gen', '1');
+  storage.setItem('at.u.u-1.history', JSON.stringify({ workouts: [{ id: 'w0', type: 'A', startedAt: '2026-11-25T18:00:00', finishedAt: '2026-11-25T18:40:00' }], sets: [{ id: 'old', workoutId: 'w0', at: 'x' }], state: null }));
+  storage.setItem('at.u.u-1.outbox', JSON.stringify([{ kind: 'set', data: { id: 'queued', workoutId: 'w0', at: 'y' } }]));
+  const posted = [];
+  const st = ST.create({ userId: 'u-1', storage, url: 'api.php', secret: 'k', now: () => NOW,
+    fetchFn: (u, o) => { if (o && o.method === 'POST') { posted.push(JSON.parse(o.body)); return res(200, { ok: true, applied: 1 }); }
+      return res(200, { ok: true, workouts: [], sets: [], state: null, gen: 2 }); } });
+  await st.load();
+  await st.flush();
+  assert.deepStrictEqual([st.history.sets.length, st.history.workouts.length, st.gen], [0, 0, 2]);
+  assert.deepStrictEqual(JSON.parse(storage.getItem('at.u.u-1.outbox')), []);
+  assert.deepStrictEqual(posted, []);
+});

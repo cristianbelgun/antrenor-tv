@@ -126,3 +126,26 @@ test('wrong secret on the new actions', async () => {
   const p = await fetch(URL_, { method: 'POST', body: JSON.stringify({ secret: 'no', action: 'addUser', user: { id: 'u-a1', name: 'A' } }) });
   assert.strictEqual(p.status, 403);
 });
+
+test('addUser says whether it adopted the old history', async () => {
+  fresh({ workouts: [], sets: [], state: null });
+  assert.strictEqual((await add('u-a1', 'A', true)).body.adopted, true);
+  assert.strictEqual((await add('u-b1', 'B', true)).body.adopted, false, 'already migrated by someone else');
+});
+
+test('an old-style post waiting for the lock during migration does not recreate history.json', async () => {
+  fresh({ workouts: [], sets: [], state: null });
+  // hold the data lock from another process, send an old-style post, migrate meanwhile, then release
+  const holder = spawn('php', ['-r', '$f=fopen($argv[1],"c");flock($f,LOCK_EX);fwrite(STDOUT,"locked\n");sleep(2);', path.join(D(), '.lock')]);
+  await new Promise(r => holder.stdout.once('data', r));
+  const pending = post({ ops: [setOp('late')] });
+  await new Promise(r => setTimeout(r, 300));
+  fs.writeFileSync(path.join(D(), 'users.json'), JSON.stringify({ users: [{ id: 'u-a1', name: 'A', createdAt: 'x' }] }));
+  fs.mkdirSync(path.join(D(), 'users'), { recursive: true });
+  fs.writeFileSync(path.join(D(), 'users', 'u-a1.json'), JSON.stringify({ workouts: [], sets: [], state: null, gen: 1 }));
+  fs.unlinkSync(path.join(D(), 'history.json'));
+  const r = await pending;
+  holder.kill();
+  assert.strictEqual(r.body.error, 'user_required');
+  assert.strictEqual(fs.existsSync(path.join(D(), 'history.json')), false);
+});

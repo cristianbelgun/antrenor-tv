@@ -74,9 +74,18 @@
         }
 
         if (!secret) { store.online = false; return Promise.resolve(finish(null)); }
+        var localGen = readJson(storage, K.g, null);
         return withTimeout(fetchAll(), timeoutMs).then(function (data) {
           if (!data || !data.ok) throw new Error('bad response');
           store.online = true;
+          if (localGen !== null && data.gen && data.gen !== localGen) {
+            // This user was reset since this device last synced: the server's (empty) history wins,
+            // and nothing kept here may be merged back or re-sent.
+            local = emptyHistory();
+            outbox = [];
+            localStateDirty = false;
+            clearOutbox();
+          }
           setGen(data.gen || 1);
           return finish(data);
         }, function () {

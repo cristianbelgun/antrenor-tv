@@ -86,12 +86,21 @@
       if (e.type === 'enter') enterUser(e.userId);
       else if (e.type === 'addUser') {
         var id = 'u-' + AT.store.newId();
+        // Remember the id first: if the answer is lost, the next start can still finish the migration.
+        if (e.adoptLegacy) writeLocal('at.migratingTo', id);
         api.add({ id: id, name: e.name }, e.adoptLegacy).then(function (res) {
           users.push(res.user);
           writeLocal('at.users', users);
-          if (e.adoptLegacy) AT.store.migrateLegacy(storage, res.user.id);
+          if (e.adoptLegacy) {
+            // Old local data goes to this user only if the server really gave them the old history.
+            if (res.adopted) AT.store.migrateLegacy(storage, res.user.id); else AT.store.dropLegacy(storage);
+            removeLocal('at.migratingTo');
+          }
           finish({ ok: true, user: res.user });
-        }, function (err) { finish({ ok: false, code: err && err.code }); });
+        }, function (err) {
+          if (e.adoptLegacy) { startPeople(); return; } // ask the server what really happened
+          finish({ ok: false, code: err && err.code });
+        });
       } else if (e.type === 'renameUser') {
         api.rename({ id: e.id, name: e.name }).then(function () {
           users.forEach(function (u) { if (u.id === e.id) u.name = e.name; });
@@ -135,6 +144,12 @@
     return api.list().then(function (res) {
       users = res.users || [];
       writeLocal('at.users', users);
+      var pending = readLocal('at.migratingTo', null);
+      if (pending) {
+        var mine = users.some(function (u) { return u.id === pending; });
+        if (mine) { AT.store.migrateLegacy(storage, pending); writeLocal('at.lastUser', pending); }
+        if (mine || !res.legacy) removeLocal('at.migratingTo');
+      }
       if (!res.legacy && users.length && AT.store.hasLegacy(storage)) AT.store.dropLegacy(storage);
       showPeople(AT.people.start(users, !!res.legacy, readLocal('at.lastUser', null)));
     }, function () {
