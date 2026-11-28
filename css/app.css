@@ -91,3 +91,25 @@ body { display: flex; align-items: center; justify-content: center; }
 .sum .head { font-size: 5rem; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* utilizatori */
+.top-r { display: flex; gap: 2rem; align-items: center; }
+.who { font: inherit; color: var(--ink); background: none; border: 0; border-bottom: .15rem dotted var(--muted); padding: 0; cursor: pointer; }
+.btn.small { font-size: 1.4rem; padding: .5rem 1.6rem; margin: 0; outline: none; }
+.people { display: flex; flex-wrap: wrap; gap: 2rem; margin-top: 2rem; }
+.person { font: inherit; color: var(--ink); background: var(--tv-2); border: .25rem solid #2f3833; border-radius: 1.2rem; padding: 2rem 3rem; min-width: 22rem; text-align: left; display: flex; flex-direction: column; gap: .6rem; cursor: pointer; }
+.person .pname { font-family: var(--display); font-weight: 700; font-size: 3.6rem; line-height: 1; }
+.person .plast { font-size: 1.6rem; color: var(--muted); }
+.person.add { justify-content: center; border-style: dashed; }
+.person.add .pname { font-size: 2.6rem; color: var(--muted); }
+.person.on, .person:hover { border-color: var(--go); }
+.name-input { font: inherit; font-size: 3.6rem; padding: 1rem 1.6rem; width: 50rem; max-width: 100%; border-radius: 1rem; border: .25rem solid var(--go); background: var(--tv-2); color: var(--ink); margin-top: 1rem; }
+.err { font-size: 2rem; color: var(--warn); }
+.menu { display: flex; flex-direction: column; gap: 1.4rem; align-items: flex-start; margin-top: 1.5rem; }
+.menu .btn { min-width: 40rem; text-align: left; margin: 0; }
+.btn.warn { color: var(--warn); }
+.btn.danger { border-color: #e06c5a; color: #ffb4a8; }
+.btn.danger.on { background: #e06c5a; color: #111513; outline-color: #e06c5a; }
+.confirm-msg { font-size: 2.6rem; max-width: 70rem; line-height: 1.35; }
+.people-scr .btns { margin-top: 2rem; margin-bottom: 0; }
+.btn:hover { border-color: var(--go); }

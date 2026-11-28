@@ -64,7 +64,9 @@
     var heading = s.dayKind === 'rest' && !s.resumable
       ? '<div class="big title">Azi: recuperare</div><div class="sub">Mers 25–35 min și stretching ușor</div><div class="sub">Următorul: Antrenamentul ' + type + '</div>'
       : '<div class="big title">Antrenamentul ' + type + '</div>';
-    return '<div class="top"><span>' + dateLabel(now) + ' · Săptămâna ' + AT.schedule.weekNumber(st, now) + '</span><span>~45 min</span></div>' +
+    var who = userName ? '<button type="button" class="who" data-act="SWITCH">' + esc(userName) + ' · schimbă</button>' : '';
+    return '<div class="top"><span>' + dateLabel(now) + ' · Săptămâna ' + AT.schedule.weekNumber(st, now) + '</span>' +
+      '<span class="top-r">' + who + (userName ? '<button type="button" class="btn small" data-act="SETTINGS">Setări</button>' : '') + '<span>~45 min</span></span></div>' +
       heading +
       '<div class="list num"><span class="h">Exercițiu</span><span class="h">Țintă</span><span class="h">Ultima dată</span>' + rows + '</div>' +
       '<div class="sub music">' + musicLine() + '</div>' +
@@ -167,6 +169,67 @@
       '<div class="hint">' + key('OK', 'gata', 'OK') + '</div>';
   }
 
+  var userName = '';
+  function setUser(name) { userName = name || ''; }
+
+  // ---------- people screens ----------
+  var SETTINGS_LABELS = ['Redenumește', 'Resetează antrenamentele', 'Șterge utilizatorul', 'Înapoi'];
+  function peopleHtml(p, users, current, counts) {
+    var name = '';
+    users.forEach(function (u) { if (u.id === current) name = u.name; });
+    switch (p.screen) {
+      case 'pick': {
+        var order = AT.users.order(users);
+        var cards = order.map(function (u, i) {
+          return '<button type="button" class="person' + (p.focus === i ? ' on' : '') + '" data-pick="' + esc(u.id) + '">' +
+            '<span class="pname">' + esc(u.name) + '</span><span class="plast">' + esc(AT.users.lastLabel(u.last)) + '</span></button>';
+        }).join('');
+        cards += '<button type="button" class="person add' + (p.focus === order.length ? ' on' : '') + '" data-pick="new"><span class="pname">+ Utilizator nou</span></button>';
+        return '<div class="big title">Cine se antrenează azi?</div><div class="people">' + cards + '</div>';
+      }
+      case 'name': {
+        var title = p.mode === 'first' ? 'Cum te cheamă?' : p.mode === 'rename' ? 'Nume nou' : 'Utilizator nou';
+        var sub = p.mode === 'first' ? '<div class="sub">Antrenamentele salvate până acum devin ale tale.</div>' : '';
+        return '<div class="big title">' + title + '</div>' + sub +
+          '<input id="name" class="name-input" maxlength="20" autocomplete="off" spellcheck="false" value="' + esc(p.value || '') + '">' +
+          (p.error ? '<div class="err">' + esc(p.error) + '</div>' : '') +
+          '<div class="btns"><button type="button" class="btn on" data-act="SUBMIT">Salvează</button>' +
+          (p.mode === 'first' ? '' : '<button type="button" class="btn" data-act="BACK">Înapoi</button>') + '</div>';
+      }
+      case 'settings':
+        return '<div class="big title">Setări · ' + esc(name) + '</div><div class="menu">' +
+          SETTINGS_LABELS.map(function (l, i) {
+            return '<button type="button" class="btn' + (p.focus === i ? ' on' : '') + (i === 1 || i === 2 ? ' warn' : '') + '" data-pick="' + i + '">' + l + '</button>';
+          }).join('') + '</div>';
+      case 'confirmReset':
+      case 'confirmDelete': {
+        var msg = p.screen === 'confirmReset'
+          ? 'Se șterg toate cele ' + counts.workouts + ' antrenamente și ' + counts.sets + ' serii ale lui ' + name + '. Nu se poate anula.'
+          : 'Se șterge utilizatorul ' + name + ' și tot istoricul lui. Nu se poate anula.';
+        return '<div class="big title">' + (p.screen === 'confirmReset' ? 'Resetezi antrenamentele?' : 'Ștergi utilizatorul?') + '</div>' +
+          '<div class="confirm-msg">' + esc(msg) + '</div><div class="btns">' +
+          '<button type="button" class="btn' + (p.focus === 0 ? ' on' : '') + '" data-pick="0">Renunță</button>' +
+          '<button type="button" class="btn danger' + (p.focus === 1 ? ' on' : '') + '" data-pick="1">Da, șterge tot</button></div>';
+      }
+      case 'busy':
+        return '<div class="center-msg">Se salvează…</div>';
+      case 'offline':
+        return '<div class="big title">Ceva n-a mers</div><div class="confirm-msg">' + esc(p.message) + '</div>' +
+          '<div class="btns"><button type="button" class="btn on" data-act="OK">' + (p.back && p.back.screen === 'retry' ? 'Încearcă din nou' : 'Înapoi') + '</button></div>';
+    }
+    return '';
+  }
+
+  function renderPeople(rootEl, p, users, current, counts) {
+    if (p.screen === 'enter') return;
+    if (mounted.handle) { mounted.handle.stop(); mounted = { id: null, handle: null }; }
+    rootEl.className = 'scr people-scr';
+    rootEl.setAttribute('data-screen', p.screen);
+    rootEl.innerHTML = peopleHtml(p, users, current, counts || { workouts: 0, sets: 0 });
+    var input = rootEl.querySelector('#name');
+    if (input) { try { input.focus(); input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* optional */ } }
+  }
+
   var mounted = { id: null, handle: null };
 
   // fig: { tempo, startAt } for the exercise figure, set by app.js when the exercise screen is entered.
@@ -244,6 +307,6 @@
     volTimer = setTimeout(function () { el.hidden = true; }, 2000);
   }
 
-  AT.ui = { render: render, keyToAction: keyToAction, runEffects: runEffects, showVolume: showVolume, mmss: mmss };
+  AT.ui = { render: render, renderPeople: renderPeople, setUser: setUser, keyToAction: keyToAction, runEffects: runEffects, showVolume: showVolume, mmss: mmss };
   if (typeof module === 'object' && module.exports) module.exports = AT.ui;
 })(typeof window !== 'undefined' ? window : globalThis);

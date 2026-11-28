@@ -22,17 +22,52 @@ function serve() {
   });
 }
 
+// Fake server speaking the users protocol (see api.php). By default there is one user, "Cristian" (u-me).
 function fakeApi(page, state) {
+  state.ops = state.ops || []; state.sets = state.sets || []; state.calls = state.calls || [];
+  if (!state.users) state.users = state.legacy ? [] : [{ id: 'u-me', name: 'Cristian', createdAt: '2026-11-01T10:00:00Z' }];
+  state.files = state.files || {};
+  if (state.remote && !state.legacy) state.files['u-me'] = Object.assign({ workouts: [], sets: [], state: null, gen: 1 }, state.remote);
+  const file = id => (state.files[id] = state.files[id] || { workouts: [], sets: [], state: null, gen: 1 });
+  const json = (route, status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  const lastOf = f => { const w = f.workouts.filter(x => x.finishedAt).sort((a, b) => a.startedAt < b.startedAt ? 1 : -1)[0]; return w ? { type: w.type, startedAt: w.startedAt } : null; };
   return page.route('**/api.php*', async route => {
     const req = route.request();
+    if (state.offline) return route.abort();
     if (req.method() === 'POST') {
       const body = JSON.parse(req.postData());
-      if (body.secret !== 'k') return route.fulfill({ status: 403, contentType: 'application/json', body: '{"ok":false,"error":"unauthorized"}' });
-      body.ops.forEach(o => { state.ops.push(o); if (o.kind === 'set' && !state.sets.some(s => s.id === o.data.id)) state.sets.push(o.data); });
-      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, applied: body.ops.length }) });
+      state.calls.push(body.action || 'ops');
+      if (body.secret !== 'k') return json(route, 403, { ok: false, error: 'unauthorized' });
+      if (body.action) {
+        const u = body.user || {};
+        if (body.action === 'addUser') {
+          if (state.users.some(x => x.name.toLowerCase() === String(u.name).trim().toLowerCase())) return json(route, 400, { ok: false, error: 'name_taken' });
+          const nu = { id: u.id, name: u.name.trim(), createdAt: new Date().toISOString() };
+          state.users.push(nu);
+          state.files[u.id] = body.adoptLegacy && state.legacyHistory ? Object.assign({ gen: 1 }, state.legacyHistory) : { workouts: [], sets: [], state: null, gen: 1 };
+          state.legacy = false;
+          return json(route, 200, { ok: true, user: nu });
+        }
+        if (body.action === 'renameUser') { state.users.find(x => x.id === u.id).name = u.name; return json(route, 200, { ok: true }); }
+        if (body.action === 'resetUser') { const g = file(u.id).gen + 1; state.files[u.id] = { workouts: [], sets: [], state: null, gen: g }; return json(route, 200, { ok: true, gen: g }); }
+        if (body.action === 'deleteUser') { state.users = state.users.filter(x => x.id !== u.id); delete state.files[u.id]; return json(route, 200, { ok: true }); }
+      }
+      const f = file(body.user);
+      if (body.gen !== f.gen) return json(route, 409, { ok: false, error: 'stale', gen: f.gen });
+      body.ops.forEach(o => {
+        state.ops.push(o);
+        if (o.kind === 'set' && !state.sets.some(s => s.id === o.data.id)) { state.sets.push(o.data); f.sets.push(o.data); }
+        if (o.kind === 'workout') { f.workouts = f.workouts.filter(w => w.id !== o.data.id).concat([o.data]); }
+        if (o.kind === 'state') f.state = o.data;
+      });
+      return json(route, 200, { ok: true, applied: body.ops.length });
     }
-    if (state.forbidGet) return route.fulfill({ status: 403, contentType: 'application/json', body: '{"ok":false,"error":"unauthorized"}' });
-    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(Object.assign({ ok: true, workouts: [], sets: [], state: null }, state.remote || {})) });
+    if (state.forbidGet) return json(route, 403, { ok: false, error: 'unauthorized' });
+    const q = new URL(req.url()).searchParams;
+    if (q.get('action') === 'music') return json(route, 200, { ok: true, files: [] });
+    if (q.get('action') === 'users') return json(route, 200, { ok: true, legacy: !!state.legacy, users: state.users.map(u => Object.assign({}, u, { last: lastOf(file(u.id)) })) });
+    const f = file(q.get('user'));
+    return json(route, 200, Object.assign({ ok: true }, f));
   });
 }
 
@@ -101,7 +136,7 @@ async function workoutA(browser, base) {
   assert.strictEqual(await page.evaluate(() => AT.audio.state().mode), 'off', 'music stops on summary');
   await shot(page, 'e2e-7-summary');
 
-  await page.waitForFunction(() => { try { return JSON.parse(localStorage.getItem('at.outbox')).length === 0; } catch (e) { return false; } });
+  await page.waitForFunction(() => { try { return JSON.parse(localStorage.getItem('at.u.u-me.outbox')).length === 0; } catch (e) { return false; } });
   assert.strictEqual(api.sets.length, 12, 'server received 12 sets');
   assert.strictEqual(new Set(api.sets.map(s => s.id)).size, 12);
   assert.deepStrictEqual(errors, []);
@@ -111,10 +146,25 @@ async function workoutA(browser, base) {
 async function offlineBanner(browser, base) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await page.route('**/api.php*', route => route.abort());
+  // A TV that has been used before keeps the list of users, so it can train offline.
+  await page.addInitScript(() => {
+    window.AT = window.AT || {}; window.AT.config = { secret: 'k' };
+    localStorage.setItem('at.users', JSON.stringify([{ id: 'u-me', name: 'Cristian' }]));
+    localStorage.setItem('at.lastUser', JSON.stringify('u-me'));
+  });
+  await page.goto(base + '/index.html');
+  await page.waitForSelector('#app[data-screen="home"]', { timeout: 15000 });
+  assert.match(await page.locator('body').innerText(), /Fără conexiune, salvez pe televizor/);
+  await page.close();
+}
+
+async function firstStartOffline(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  await page.route('**/api.php*', route => route.abort());
   await page.addInitScript(() => { window.AT = window.AT || {}; window.AT.config = { secret: 'k' }; });
   await page.goto(base + '/index.html');
-  await page.waitForSelector('#app[data-screen="home"]', { timeout: 10000 });
-  assert.match(await page.locator('body').innerText(), /Fără conexiune, salvez pe televizor/);
+  await page.waitForSelector('#app[data-screen="offline"]', { timeout: 15000 });
+  assert.match(await page.locator('body').innerText(), /Fără conexiune la server\. Încearcă din nou\./);
   await page.close();
 }
 
@@ -155,12 +205,12 @@ async function outboxOnLoad(browser, base) {
     window.AT = window.AT || {}; window.AT.config = { secret: 'k' };
     if (!sessionStorage.getItem('seeded')) {
       sessionStorage.setItem('seeded', '1');
-      localStorage.setItem('at.outbox', JSON.stringify([{ kind: 'set', data: { id: 'offline-1', workoutId: 'w', exerciseId: 'pushup', setIndex: 1, value: 9, at: '2026-11-25T18:00:00.000Z' } }]));
+      localStorage.setItem('at.u.u-me.outbox', JSON.stringify([{ kind: 'set', data: { id: 'offline-1', workoutId: 'w', exerciseId: 'pushup', setIndex: 1, value: 9, at: '2026-11-25T18:00:00.000Z' } }]));
     }
   });
   await page.goto(base + '/index.html');
   await page.waitForSelector('#app[data-screen="home"]');
-  await page.waitForFunction(() => JSON.parse(localStorage.getItem('at.outbox') || '[1]').length === 0, null, { timeout: 5000 });
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('at.u.u-me.outbox') || '[1]').length === 0, null, { timeout: 5000 });
   assert.deepStrictEqual(api.sets.map(x => x.id), ['offline-1']);
   await page.close();
 }
@@ -183,7 +233,7 @@ async function heldOk(browser, base) {
   await page.keyboard.up('Enter');
   assert.strictEqual(await screen(page), 'rest');
   await page.clock.runFor(1000);
-  const sets = await page.evaluate(() => JSON.parse(localStorage.getItem('at.history')).sets.length);
+  const sets = await page.evaluate(() => JSON.parse(localStorage.getItem('at.u.u-me.history')).sets.length);
   assert.strictEqual(sets, 1);
   await page.close();
 }
@@ -196,7 +246,7 @@ async function midnight(browser, base) {
     window.AT = window.AT || {}; window.AT.config = { secret: 'k' };
     if (!sessionStorage.getItem('seeded')) {
       sessionStorage.setItem('seeded', '1');
-      localStorage.setItem('at.history', JSON.stringify({
+      localStorage.setItem('at.u.u-me.history', JSON.stringify({
         workouts: [{ id: 'w', type: 'A', startedAt: new Date(2026, 10, 25, 23, 30).toISOString(), finishedAt: null }],
         sets: [{ id: 's', workoutId: 'w', type: 'A', exerciseId: 'goblet-squat', setIndex: 1, value: 12, unit: 'reps', method: 0, at: new Date(2026, 10, 25, 23, 40).toISOString() }],
         state: { firstWorkoutAt: null, progression: {} } }));
@@ -223,7 +273,7 @@ async function soundScenario(browser, base) {
     window.AT = window.AT || {}; window.AT.config = { secret: 'k' };
     if (!sessionStorage.getItem('seeded')) {
       sessionStorage.setItem('seeded', '1');
-      localStorage.setItem('at.history', JSON.stringify({ workouts: [], sets: [],
+      localStorage.setItem('at.u.u-me.history', JSON.stringify({ workouts: [], sets: [],
         state: { firstWorkoutAt: '2026-11-05T18:00:00.000Z', progression: { 'goblet-squat': { level: 1, extraSets: 0 } } } }));
     }
   });
@@ -308,13 +358,134 @@ async function cursorOnly(browser, base) {
   await page.close();
 }
 
+async function tvPage(browser, base, api, init) {
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  page._errors = [];
+  page.on('pageerror', e => page._errors.push(e.message));
+  await fakeApi(page, api);
+  await page.clock.install({ time: new Date('2026-11-28T18:00:00') });
+  await page.addInitScript(init || (() => { window.AT = window.AT || {}; window.AT.config = { secret: 'k' }; }));
+  await page.goto(base + '/index.html');
+  return page;
+}
+async function tap(page, sel) { await page.click(sel); await page.clock.runFor(600); }
+
+async function firstStartMigrates(browser, base) {
+  const api = { legacy: true, legacyHistory: {
+    workouts: [{ id: 'w1', type: 'A', startedAt: '2026-11-25T18:00:00.000Z', finishedAt: '2026-11-25T18:40:00.000Z' }],
+    sets: [{ id: 's1', workoutId: 'w1', type: 'A', exerciseId: 'rdl', exerciseName: 'Îndreptări românești', setIndex: 1, value: 13, unit: 'reps', method: 0, at: '2026-11-25T18:05:00.000Z' }],
+    state: { firstWorkoutAt: '2026-11-25T18:05:00.000Z', progression: {} } } };
+  const page = await tvPage(browser, base, api, () => {
+    window.AT = window.AT || {}; window.AT.config = { secret: 'k' };
+    if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('at.history', '{"workouts":[],"sets":[],"state":null}'); }
+  });
+  await page.waitForSelector('#app[data-screen="name"]');
+  assert.match(await text(page), /Cum te cheamă\?/);
+  await page.fill('#name', 'Cristian');
+  await tap(page, '[data-act="SUBMIT"]');
+  await page.waitForSelector('#app[data-screen="home"]');
+  const t = await text(page);
+  assert.match(t, /Cristian · schimbă/);
+  assert.match(t, /Antrenamentul B/);
+  assert.match(t, /13/);
+  const keys = await page.evaluate(() => Object.keys(localStorage));
+  assert.ok(keys.some(k => /^at\.u\.u-.+\.history$/.test(k)), keys.join(','));
+  assert.ok(!keys.includes('at.history'));
+  assert.deepStrictEqual(page._errors, []);
+  await page.close();
+}
+
+async function pickerTwoUsers(browser, base) {
+  const api = { users: [{ id: 'u-c', name: 'Cristian', createdAt: '2026-11-01T00:00:00Z' }, { id: 'u-m', name: 'Maria', createdAt: '2026-11-02T00:00:00Z' }],
+    files: { 'u-c': { workouts: [{ id: 'w1', type: 'A', startedAt: new Date(2026, 10, 25, 18).toISOString(), finishedAt: new Date(2026, 10, 25, 18, 40).toISOString() }],
+      sets: [{ id: 's1', workoutId: 'w1', exerciseId: 'rdl', setIndex: 1, value: 12, at: 'x' }], state: null, gen: 1 } } };
+  const page = await tvPage(browser, base, api);
+  await page.waitForSelector('#app[data-screen="pick"]');
+  const t = await text(page);
+  assert.match(t, /Cine se antrenează azi\?/);
+  assert.match(t, /ultimul: miercuri, A/);
+  assert.match(t, /încă niciun antrenament/);
+  await page.screenshot({ path: path.join(OUT, 'e2e-11-pick.png') });
+  await tap(page, '[data-pick="u-m"]');
+  await page.waitForSelector('#app[data-screen="home"]');
+  assert.match(await text(page), /Maria · schimbă/);
+  assert.match(await text(page), /Antrenamentul A/);
+  await tap(page, '[data-act="SWITCH"]');
+  assert.strictEqual(await screen(page), 'pick');
+  assert.deepStrictEqual(page._errors, []);
+  await page.close();
+}
+
+async function resetFlow(browser, base) {
+  const api = { files: { 'u-me': { workouts: [{ id: 'w1', type: 'A', startedAt: '2026-11-25T18:00:00.000Z', finishedAt: '2026-11-25T18:40:00.000Z' }],
+    sets: [{ id: 's1', workoutId: 'w1', exerciseId: 'rdl', setIndex: 1, value: 12, at: 'x' }], state: { firstWorkoutAt: '2026-11-01T18:00:00.000Z', progression: {} }, gen: 1 } } };
+  const page = await tvPage(browser, base, api);
+  await page.waitForSelector('#app[data-screen="home"]');
+  assert.match(await text(page), /Antrenamentul B/);
+  await tap(page, '[data-act="SETTINGS"]');
+  assert.strictEqual(await screen(page), 'settings');
+  await tap(page, '[data-pick="1"]');
+  assert.strictEqual(await screen(page), 'confirmReset');
+  assert.match(await text(page), /Se șterg toate cele 1 antrenamente și 1 serii ale lui Cristian\. Nu se poate anula\./);
+  await page.screenshot({ path: path.join(OUT, 'e2e-12-confirm.png') });
+  await page.mouse.click(960, 200); await page.clock.runFor(600);         // a click beside the buttons does nothing
+  assert.strictEqual(await screen(page), 'confirmReset');
+  await page.keyboard.press('Enter'); await page.clock.runFor(600);        // default focus is "Renunță"
+  assert.strictEqual(await screen(page), 'settings');
+  assert.ok(!api.calls.includes('resetUser'));
+  await tap(page, '[data-pick="1"]');
+  await tap(page, '[data-pick="1"]');                                       // "Da, șterge tot"
+  await page.waitForSelector('#app[data-screen="home"]');
+  assert.ok(api.calls.includes('resetUser'));
+  const t = await text(page);
+  assert.match(t, /Antrenamentul A/);
+  assert.match(t, /Săptămâna 1/);
+  assert.strictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('at.u.u-me.history')).sets.length), 0);
+  assert.deepStrictEqual(page._errors, []);
+  await page.close();
+}
+
+async function resetOffline(browser, base) {
+  const api = { files: { 'u-me': { workouts: [], sets: [{ id: 's1', workoutId: 'w1', exerciseId: 'rdl', setIndex: 1, value: 12, at: 'x' }], state: null, gen: 1 } } };
+  const page = await tvPage(browser, base, api);
+  await page.waitForSelector('#app[data-screen="home"]');
+  await tap(page, '[data-act="SETTINGS"]');
+  await tap(page, '[data-pick="1"]');
+  api.offline = true;
+  await tap(page, '[data-pick="1"]');
+  await page.waitForSelector('#app[data-screen="offline"]', { timeout: 8000 });
+  assert.match(await text(page), /Fără conexiune la server\. Încearcă din nou\./);
+  assert.strictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('at.u.u-me.history')).sets.length), 1);
+  await page.close();
+}
+
+async function addUserCursor(browser, base) {
+  const api = {};
+  const page = await tvPage(browser, base, api);
+  await page.waitForSelector('#app[data-screen="home"]');
+  await tap(page, '[data-act="SWITCH"]');
+  await tap(page, '[data-pick="new"]');
+  assert.strictEqual(await screen(page), 'name');
+  assert.match(await text(page), /Utilizator nou/);
+  await page.fill('#name', 'cristian');
+  await tap(page, '[data-act="SUBMIT"]');
+  assert.match(await text(page), /Există deja un utilizator cu numele ăsta\./);
+  await page.fill('#name', 'Ana');
+  await tap(page, '[data-act="SUBMIT"]');
+  await page.waitForSelector('#app[data-screen="home"]');
+  assert.match(await text(page), /Ana · schimbă/);
+  assert.strictEqual(api.users.length, 2);
+  assert.deepStrictEqual(page._errors, []);
+  await page.close();
+}
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const srv = await serve();
   const base = 'http://127.0.0.1:' + srv.address().port;
   const browser = await chromium.launch();
   let failed = false;
-  for (const [name, fn] of [['workout A end to end', workoutA], ['offline banner', offlineBanner], ['phone history page', historyPage], ['outbox flushed on load', outboxOnLoad], ['held OK saves one set', heldOk], ['home rolls over at midnight', midnight], ['sound: music, tempo, volume, cues', soundScenario], ['cursor only (LG browser)', cursorOnly]]) {
+  for (const [name, fn] of [['workout A end to end', workoutA], ['offline banner', offlineBanner], ['first start offline asks to retry', firstStartOffline], ['phone history page', historyPage], ['outbox flushed on load', outboxOnLoad], ['held OK saves one set', heldOk], ['home rolls over at midnight', midnight], ['sound: music, tempo, volume, cues', soundScenario], ['cursor only (LG browser)', cursorOnly], ['first start migrates', firstStartMigrates], ['picker with two users', pickerTwoUsers], ['reset needs confirmation and clears', resetFlow], ['reset offline changes nothing', resetOffline], ['add user cursor only', addUserCursor]]) {
     try { await fn(browser, base); console.log('ok -', name); }
     catch (e) { failed = true; console.log('not ok -', name, '\n', e && e.stack || e); }
   }
