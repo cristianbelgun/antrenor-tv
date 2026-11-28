@@ -116,7 +116,13 @@ test/e2e.spec.js        MOD
   - `counts(history) -> {workouts, sets}`: counts workouts that have at least one set, and all sets.
 
 - [ ] **Step 1: Write failing tests:**
-  - `validateName`: empty/space → empty error; `'ștefan'` vs an existing `'Ștefan '` → taken; rename to its own name with `exceptId` → null; 8 existing + new → too many; 21 chars → treated as 20 (cleanName cuts to 20)? No: **`validateName` returns `'Scrie un nume.'` for empty only, and the input field has `maxlength=20`**. So assert that a 21-char name is accepted by `validateName` after `cleanName(...).slice(0,20)` in the caller; the test only checks that `cleanName('  a   b ') === 'a b'`.
+  - `validateName`:
+    - empty or spaces → `Scrie un nume.`;
+    - `'ștefan'` vs an existing `'Ștefan '` → taken;
+    - renaming a user to their own name with `exceptId` → null;
+    - 8 existing users + a new one → too many.
+    - The 20-char limit is enforced by the input's `maxlength`, so there is no length error.
+  - `cleanName('  a   b ') === 'a b'`.
   - `order` / `defaultUserId falls back` when `lastId` was deleted.
   - `lastLabel` for 2026-11-25 (Wednesday) type A → `'ultimul: miercuri, A'`.
   - `counts`.
