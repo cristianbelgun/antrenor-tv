@@ -29,11 +29,15 @@
   .row { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-top: 6px; }
   .row span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .open { color: var(--warn); font-size: .9rem; }
+  .picker { display: flex; gap: 10px; align-items: center; font-weight: 600; }
+  .picker[hidden] { display: none; }
+  select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
 </style>
 </head>
 <body>
 <main>
   <h1>Istoric antrenamente</h1>
+  <label id="picker" class="picker" hidden>Al cui istoric: <select id="user"></select></label>
   <div id="out"><p class="muted">Se încarcă…</p></div>
 </main>
 <script>
@@ -47,6 +51,7 @@
   function setKey(k) { try { localStorage.setItem('at.secret', k); } catch (e) { /* only for this visit */ } }
 
   function askKey(error) {
+    document.getElementById('picker').hidden = true;
     out.innerHTML = '<form id="f">' + (error ? '<div class="err">' + esc(error) + '</div>' : '') +
       '<label for="key">Cheia de acces</label><input id="key" autocomplete="off" autocapitalize="off" spellcheck="false">' +
       '<button id="go" type="submit">Arată istoricul</button><span class="muted">O introduci o singură dată pe acest telefon.</span></form>';
@@ -83,16 +88,48 @@
     }).join('');
   }
 
+  function getJson(url) {
+    return fetch(url, { cache: 'no-store' }).then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); });
+  }
+  function getUser() { try { return localStorage.getItem('at.phoneUser') || ''; } catch (e) { return ''; } }
+  function setUser(id) { try { localStorage.setItem('at.phoneUser', id); } catch (e) { /* only for this visit */ } }
+  var picker = document.getElementById('picker');
+
+  function fail() { out.innerHTML = '<p class="err">Nu pot încărca istoricul. Verifică internetul și reîncarcă pagina.</p>'; }
+
+  // First the list of users, then the chosen user's history.
   function load(k) {
     out.innerHTML = '<p class="muted">Se încarcă…</p>';
-    fetch('api.php?action=all&secret=' + encodeURIComponent(k), { cache: 'no-store' })
-      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
-      .then(function (r) {
-        if (r.status === 403) { setKey(''); askKey('Cheie greșită'); return; }
-        if (!r.body || !r.body.ok) throw new Error('bad');
-        show(r.body);
-      })
-      .catch(function () { out.innerHTML = '<p class="err">Nu pot încărca istoricul. Verifică internetul și reîncarcă pagina.</p>'; });
+    getJson('api.php?action=users&secret=' + encodeURIComponent(k)).then(function (r) {
+      if (r.status === 403) { setKey(''); askKey('Cheie greșită'); return; }
+      if (!r.body || !r.body.ok) throw new Error('bad');
+      var users = r.body.users || [];
+      if (!users.length) {
+        picker.hidden = true;
+        out.innerHTML = r.body.legacy
+          ? '<p class="muted">Deschide aplicația pe televizor o dată ca să termini actualizarea.</p>'
+          : '<p class="muted">Niciun utilizator încă. Alege-ți numele pe televizor.</p>';
+        return;
+      }
+      var chosen = getUser();
+      if (!users.some(function (u) { return u.id === chosen; })) chosen = users[0].id;
+      var sel = document.getElementById('user');
+      sel.innerHTML = users.map(function (u) { return '<option value="' + esc(u.id) + '">' + esc(u.name) + '</option>'; }).join('');
+      sel.value = chosen;
+      sel.onchange = function () { setUser(sel.value); loadUser(k, sel.value); };
+      picker.hidden = false;
+      loadUser(k, chosen);
+    }).catch(fail);
+  }
+
+  function loadUser(k, id) {
+    setUser(id);
+    out.innerHTML = '<p class="muted">Se încarcă…</p>';
+    getJson('api.php?action=all&user=' + encodeURIComponent(id) + '&secret=' + encodeURIComponent(k)).then(function (r) {
+      if (r.status === 403) { setKey(''); askKey('Cheie greșită'); return; }
+      if (!r.body || !r.body.ok) throw new Error('bad');
+      show(r.body);
+    }).catch(fail);
   }
 
   var k = getKey();

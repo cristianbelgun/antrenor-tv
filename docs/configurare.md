@@ -55,8 +55,16 @@ Aplicația are muzică proprie, generată pe loc. Dacă vrei melodiile tale:
 
 Ca să revii la muzica generată, șterge toate fișierele `.mp3` din `muzica`. Volumul îl schimbi din **▲▼** în timpul seriei sau al încălzirii.
 
+## 7. Utilizatori și resetare
+
+- **La prima pornire după actualizare** aplicația te întreabă „Cum te cheamă?”. Antrenamentele salvate până atunci devin ale tale. Pasul ăsta are nevoie de internet.
+- **„Cine se antrenează azi?”** apare la pornire când sunt cel puțin doi utilizatori. Pe ecranul de pornire, **„<Nume> · schimbă”** te duce înapoi la listă.
+- **Setări** (pe ecranul de pornire): Redenumește, Resetează antrenamentele, Șterge utilizatorul. Resetarea și ștergerea cer confirmare. „Renunță” e butonul ales implicit.
+- **Copii de siguranță:** la fiecare resetare sau ștergere, serverul păstrează o copie în `data/backup/` (ultimele 10 pentru fiecare utilizator). Dacă ai șters ceva din greșeală, scrie-mi și te ajut să recuperezi.
+- **Pe telefon,** în pagina de istoric alegi utilizatorul din listă.
+
 ## Bine de știut
 
-- Istoricul se salvează pe hosting, în fișierul `data/history.json`. Folderul `data` nu e accesibil de pe internet.
-- Dacă vrei o copie de siguranță, descarcă din File Manager fișierul `history.json` din când în când.
+- Istoricul se salvează pe hosting, în folderul `data/` (lista de utilizatori și câte un fișier pentru fiecare). Folderul `data` nu e accesibil de pe internet.
+- Dacă vrei o copie de siguranță, descarcă din File Manager folderul `data` din când în când.
 - **Nu da nimănui cheia secretă.** Cine o are poate citi și scrie istoricul.

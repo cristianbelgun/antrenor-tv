@@ -177,6 +177,9 @@ async function historyPage(browser, base) {
       { id: 's2', workoutId: 'w1', type: 'A', exerciseId: 'pushup', exerciseName: 'Flotări', setIndex: 2, value: 11, unit: 'reps', method: 0, at: '2026-11-25T18:13:00.000Z' },
       { id: 's3', workoutId: 'w1', type: 'A', exerciseId: 'plank', exerciseName: 'Plank', setIndex: 1, value: 40, unit: 'seconds', method: 0, at: '2026-11-25T18:40:00.000Z' }
     ], state: null } };
+  api.users = [{ id: 'u-me', name: 'Cristian', createdAt: '2026-11-01T00:00:00Z' }, { id: 'u-m', name: 'Maria', createdAt: '2026-11-02T00:00:00Z' }];
+  api.files = { 'u-m': { workouts: [{ id: 'm1', type: 'B', startedAt: '2026-11-24T18:00:00.000Z', finishedAt: '2026-11-24T18:30:00.000Z' }],
+    sets: [{ id: 'ms1', workoutId: 'm1', type: 'B', exerciseId: 'reverse-lunge', exerciseName: 'Fandări înapoi', setIndex: 1, value: 10, unit: 'reps', method: 0, at: '2026-11-24T18:05:00.000Z' }], state: null, gen: 1 } };
   await fakeApi(page, api);
   await page.goto(base + '/istoric.html');
   await page.fill('#key', 'k');
@@ -187,6 +190,14 @@ async function historyPage(browser, base) {
   assert.match(t, /12 · 11/);
   assert.match(t, /40 s/);
   assert.match(t, /miercuri, 25 noiembrie/);
+  // a second user: pick her from the list
+  assert.deepStrictEqual(await page.locator('#user option').allInnerTexts(), ['Cristian', 'Maria']);
+  await page.selectOption('#user', 'u-m');
+  await page.waitForFunction(() => /Fandări înapoi/.test(document.body.innerText));
+  assert.doesNotMatch(await page.locator('body').innerText(), /Flotări/);
+  assert.strictEqual(await page.evaluate(() => localStorage.getItem('at.phoneUser')), 'u-m');
+  await page.selectOption('#user', 'u-me');
+  await page.waitForFunction(() => /Flotări/.test(document.body.innerText));
   await page.screenshot({ path: path.join(OUT, 'e2e-8-istoric.png') });
   // a wrong key shows an error and asks again
   api.forbidGet = true;
@@ -194,6 +205,16 @@ async function historyPage(browser, base) {
   await page.reload();
   await page.waitForSelector('#key');
   assert.match(await page.locator('body').innerText(), /Cheie greșită/);
+  await page.close();
+}
+
+async function historyPageLegacy(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await fakeApi(page, { legacy: true });
+  await page.goto(base + '/istoric.html');
+  await page.fill('#key', 'k');
+  await page.click('#go');
+  await page.waitForFunction(() => /Deschide aplicația pe televizor o dată ca să termini actualizarea\./.test(document.body.innerText));
   await page.close();
 }
 
@@ -485,7 +506,7 @@ async function addUserCursor(browser, base) {
   const base = 'http://127.0.0.1:' + srv.address().port;
   const browser = await chromium.launch();
   let failed = false;
-  for (const [name, fn] of [['workout A end to end', workoutA], ['offline banner', offlineBanner], ['first start offline asks to retry', firstStartOffline], ['phone history page', historyPage], ['outbox flushed on load', outboxOnLoad], ['held OK saves one set', heldOk], ['home rolls over at midnight', midnight], ['sound: music, tempo, volume, cues', soundScenario], ['cursor only (LG browser)', cursorOnly], ['first start migrates', firstStartMigrates], ['picker with two users', pickerTwoUsers], ['reset needs confirmation and clears', resetFlow], ['reset offline changes nothing', resetOffline], ['add user cursor only', addUserCursor]]) {
+  for (const [name, fn] of [['workout A end to end', workoutA], ['offline banner', offlineBanner], ['first start offline asks to retry', firstStartOffline], ['phone history page', historyPage], ['phone history before migration', historyPageLegacy], ['outbox flushed on load', outboxOnLoad], ['held OK saves one set', heldOk], ['home rolls over at midnight', midnight], ['sound: music, tempo, volume, cues', soundScenario], ['cursor only (LG browser)', cursorOnly], ['first start migrates', firstStartMigrates], ['picker with two users', pickerTwoUsers], ['reset needs confirmation and clears', resetFlow], ['reset offline changes nothing', resetOffline], ['add user cursor only', addUserCursor]]) {
     try { await fn(browser, base); console.log('ok -', name); }
     catch (e) { failed = true; console.log('not ok -', name, '\n', e && e.stack || e); }
   }
